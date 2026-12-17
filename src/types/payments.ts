@@ -108,8 +108,15 @@ export interface PaymentInitiateRequest {
  * number, so the app needs no payment form.
  */
 export interface PaymentCheckoutRequest {
-  /** Amount in `currency` (default 'XAF'). The payer is debited the equivalent in their own currency. */
-  amount: number;
+  /**
+   * Key of a product declared in the app's nietemo.json (e.g. 'pro'). The price comes from the product, so
+   * `amount` is ignored. A subscription product needs a signed-in user (`nietemo.auth`).
+   */
+  product?: string;
+  /** Number of units of `product` (default 1; always 1 for a subscription). */
+  quantity?: number;
+  /** Amount in `currency` (default 'XAF'), for apps without products. The payer is debited the equivalent in their own currency. */
+  amount?: number;
   currency?: PaymentCurrency;
   /** What is being paid, shown in the modal (e.g. "Commande #1042"). */
   title?: string;
@@ -172,4 +179,19 @@ export interface PaymentStatusResponse {
   /** Failure reason for payment-widget sessions (same meaning as `errorMessage`). */
   failureReason?: string | null;
   metadata?: Record<string, any>;
+}
+
+/** A signed-in user's access to a subscription product (one period, renewed by paying again). */
+export interface Subscription {
+  /** Product key from nietemo.json. */
+  product: string | null;
+  productId: string;
+  name: string;
+  interval: 'week' | 'month' | 'year' | null;
+  /** True while the current period has not ended. */
+  active: boolean;
+  currentPeriodStart: string;
+  currentPeriodEnd: string;
+  /** Whole days left in the current period (0 once it has ended). */
+  daysLeft: number;
 }

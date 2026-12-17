@@ -231,3 +231,54 @@ describe('payments.checkout (Swinmo inline modal)', () => {
     await expect(client.payments.checkout({ amount: 5000 })).rejects.toThrow(/browser/);
   });
 });
+
+describe('payments by product key and subscriptions', () => {
+  const json = (body: unknown, status = 200) => ({
+    ok: status < 400,
+    status,
+    statusText: '',
+    headers: { get: () => 'application/json' },
+    json: async () => body,
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('sends the product key and the signed-in session, never an amount', async () => {
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('document', {});
+    vi.stubGlobal('SwinmoPay', { init: (opts: any) => setTimeout(() => opts.onClose(), 0) });
+    const mockFetch = vi
+      .fn()
+      .mockResolvedValueOnce(json({ success: true, transactionId: 't1', sessionId: 'cs_1', amount: 2000, currency: 'XAF' }));
+    const client = createClient({ appId: 'app_123', fetch: mockFetch });
+    vi.spyOn(client.auth, 'getSession').mockReturnValue({ token: 'nietemo_auth_x' } as any);
+
+    await client.payments.checkout({ product: 'pro', amount: 1 });
+    const [, init] = mockFetch.mock.calls[0];
+    const body = JSON.parse(init.body);
+    expect(body).toMatchObject({ appId: 'app_123', product: 'pro', quantity: 1 });
+    expect(body.amount).toBeUndefined();
+    expect(init.headers['X-Nietemo-User-Token']).toBe('nietemo_auth_x');
+  });
+
+  it('keeps the server error code (sign_in_required)', async () => {
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('document', {});
+    const mockFetch = vi.fn().mockResolvedValueOnce(json({ error: 'Connectez-vous', code: 'sign_in_required' }, 401));
+    const client = createClient({ appId: 'app_123', fetch: mockFetch });
+    await expect(client.payments.checkout({ product: 'pro' })).rejects.toMatchObject({ code: 'sign_in_required' });
+  });
+
+  it('reads the signed-in user subscription, null when signed out', async () => {
+    const sub = { product: 'pro', productId: 'p', name: 'Pro', interval: 'month', active: true, currentPeriodStart: 'a', currentPeriodEnd: 'b', daysLeft: 12 };
+    const mockFetch = vi.fn().mockResolvedValueOnce(json({ subscriptions: [sub] }));
+    const client = createClient({ appId: 'app_123', fetch: mockFetch });
+
+    expect(await client.payments.subscription('pro')).toBeNull();
+    expect(mockFetch).not.toHaveBeenCalled();
+
+    vi.spyOn(client.auth, 'getSession').mockReturnValue({ token: 'nietemo_auth_x' } as any);
+    expect(await client.payments.subscription('pro')).toEqual(sub);
+    expect(String(mockFetch.mock.calls[0][0])).toContain('/api/payments/subscriptions?appId=app_123&product=pro');
+  });
+});

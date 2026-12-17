@@ -109,6 +109,32 @@ switch (result.status) {
 
 `checkout()` runs in the browser (call it from a click handler). Only `SUCCESS` means the money was received.
 
+#### Products and subscriptions (nietemo.json)
+
+Declare what the app sells in `nietemo.json` at the root of the project. Nietemo creates and updates these
+products (by `key`) when the file is committed and on every publish; the price never comes from the browser.
+
+```json
+{
+  "products": [
+    { "key": "pro", "name": "Pro", "type": "subscription", "interval": "month", "amount": 2000, "currency": "XAF" },
+    { "key": "guide", "name": "PDF guide", "amount": 5000 }
+  ]
+}
+```
+
+```typescript
+// One-time product, or one period of a subscription (the user must be signed in for a subscription).
+const result = await nietemo.payments.checkout({ product: 'pro' });
+
+// Access check: { active, currentPeriodEnd, daysLeft } or null.
+const sub = await nietemo.payments.subscription('pro');
+if (!sub?.active) showRenewButton();
+```
+
+Mobile Money has no automatic debit: a subscription gives access for one `interval` (`week`, `month`, `year`);
+paying again extends it from its current end, and the user gets a reminder e-mail a few days before it ends.
+
 #### Advanced: charge a known number
 
 On a server, or when the app already collected the payer's details, `initiate()` charges a number directly:

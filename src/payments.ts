@@ -6,6 +6,7 @@ import type {
   PaymentInitiateResponse,
   PaymentStatus,
   PaymentStatusResponse,
+  Subscription,
 } from './types/payments';
 import { FINAL_PAYMENT_STATUSES } from './types/payments';
 import { NietemoPaymentError } from './errors';
@@ -48,8 +49,9 @@ export class NietemoPayments {
    * Resolves with the final status: only `SUCCESS` means the money was received.
    */
   public async checkout(order: PaymentCheckoutRequest): Promise<PaymentCheckoutResult> {
-    if (!order || !Number.isFinite(order.amount) || order.amount <= 0) {
-      throw new NietemoPaymentError('Payment amount must be greater than zero.');
+    const byProduct = typeof order?.product === 'string' && order.product.length > 0;
+    if (!order || (!byProduct && (!Number.isFinite(order.amount) || (order.amount as number) <= 0))) {
+      throw new NietemoPaymentError('Indicate a product key (product) or an amount greater than zero.');
     }
     if (typeof window === 'undefined' || typeof document === 'undefined') {
       throw new NietemoPaymentError(
@@ -66,12 +68,16 @@ export class NietemoPayments {
       environment?: 'live' | 'test';
     };
     try {
+      // The signed-in user's session: a subscription is attached to them.
+      const sessionToken = this.client.auth?.getSession()?.token;
       session = await this.client.request('/api/payments/checkout', {
         method: 'POST',
+        headers: sessionToken ? { 'X-Nietemo-User-Token': sessionToken } : undefined,
         body: JSON.stringify({
           appId: this.client.appId,
-          amount: order.amount,
-          currency: order.currency || 'XAF',
+          ...(byProduct
+            ? { product: order.product, quantity: order.quantity ?? 1 }
+            : { amount: order.amount, currency: order.currency || 'XAF' }),
           title: order.title,
           country: order.country,
           customer: order.customer,
@@ -80,7 +86,10 @@ export class NietemoPayments {
         }),
       });
     } catch (err: any) {
-      throw new NietemoPaymentError(err.message || 'Failed to start the payment');
+      const error = new NietemoPaymentError(err.message || 'Failed to start the payment');
+      // Server codes such as 'sign_in_required' or 'product_not_found' stay readable on the error.
+      if (typeof err?.code === 'string' && err.code !== 'HTTP_ERROR') (error as { code: string }).code = err.code;
+      throw error;
     }
 
     const base = {
@@ -111,6 +120,33 @@ export class NietemoPayments {
     } catch {
       return { ...base, status: 'PENDING' };
     }
+  }
+
+  /**
+   * The signed-in user's subscriptions, active or lapsed. Empty when nobody is signed in.
+   */
+  public async subscriptions(): Promise<Subscription[]> {
+    const sessionToken = this.client.auth?.getSession()?.token;
+    if (!sessionToken) return [];
+    const res = await this.client.request<{ subscriptions: Subscription[] }>(
+      `/api/payments/subscriptions?appId=${encodeURIComponent(this.client.appId)}`,
+      { method: 'GET', headers: { 'X-Nietemo-User-Token': sessionToken } }
+    );
+    return res.subscriptions ?? [];
+  }
+
+  /**
+   * The signed-in user's subscription to `product` (key from nietemo.json), or null if they never bought it or
+   * nobody is signed in. Check `active` before giving access; offer to renew when `daysLeft` is low.
+   */
+  public async subscription(product: string): Promise<Subscription | null> {
+    const sessionToken = this.client.auth?.getSession()?.token;
+    if (!sessionToken || !product) return null;
+    const res = await this.client.request<{ subscriptions: Subscription[] }>(
+      `/api/payments/subscriptions?appId=${encodeURIComponent(this.client.appId)}&product=${encodeURIComponent(product)}`,
+      { method: 'GET', headers: { 'X-Nietemo-User-Token': sessionToken } }
+    );
+    return res.subscriptions?.[0] ?? null;
   }
 
   /**
